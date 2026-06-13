@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Playground</title>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        /* Multi-Functional Top Menu / Connection Bar */
+        #connection-panel {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            background: rgba(25, 25, 25, 0.95);
+            border: 2px solid #00a8ff;
+            border-radius: 8px;
+            padding: 12px;
+            color: white;
+            z-index: 15;
+            width: 320px;
+            font-size: 13px;
+        }
+        #connection-panel input, #connection-panel button {
+            padding: 6px;
+            margin: 4px 0;
+            border-radius: 4px;
+            border: 1px solid #555;
+            background: #333;
+            color: white;
+            width: 100%;
+        }
+        #connection-panel button {
+            background: #007bff;
+            cursor: pointer;
+            font-weight: bold;
+            border: none;
+        }
+        #connection-panel button:hover { background: #0056b3; }
+        
+        #room-id-container {
+            display: none;
+            margin-top: 8px;
+            background: #222;
+            padding: 8px;
+            border-radius: 4px;
+            border: 1px solid #444;
+        }
+        #room-id-text {
+            word-break: break-all;
+            font-family: monospace;
+            color: #2ed573;
+            display: block;
+            margin-bottom: 5px;
+        }
+        #copyBtn {
+            background: #2ed573 !important;
+            color: #000 !important;
+        }
+        #copyBtn:hover { background: #26af5f !important; }
+
+        #status {
+            margin: 5px 0 0 0;
+            color: #aaa;
+            font-style: italic;
+        }
+
+        /* Draggable Q-Menu */
+        #spawn-menu {
+            position: absolute;
+            top: 150px;
+            left: 150px;
+            background: rgba(20, 20, 20, 0.95);
+            border: 2px solid #4a90e2;
+            border-radius: 8px;
+            color: white;
+            display: none; 
+            flex-direction: column;
+            box-shadow: 0 0 20px rgba(0,0,0,0.7);
+            z-index: 10;
+            width: 450px;
+        }
+        #menu-header {
+            padding: 10px;
+            cursor: move;
+            background: #2c3e50;
+            font-weight: bold;
+            text-align: center;
+            border-top-left-radius: 6px;
+            border-top-right-radius: 6px;
+            border-bottom: 1px solid #4a90e2;
+        }
+        .menu-body {
+            padding: 15px;
+        }
+        .tool-tabs {
+            display: flex;
+            border-bottom: 1px solid #555;
+            margin-bottom: 10px;
+        }
+        .tab-btn {
+            background: transparent;
+            color: #aaa;
+            border: none;
+            padding: 8px 15px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+        }
+        .tab-btn:hover {
+            color: white;
+        }
+        .tab-btn.active {
+            color: white;
+            border-color: #4a90e2;
+            font-weight: bold;
+        }
+        .tab-content {
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+        }
+        .spawn-btn {
+            background: #2a2a2a;
+            color: white;
+            border: 1px solid #555;
+            padding: 12px 5px;
+            border-radius: 4px;
+            cursor: pointer;
+            text-align: center;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+        .spawn-btn:hover {
+            background: #4a90e2;
+            border-color: #fff;
+        }
+        .spawn-btn.active-toggle {
+            background: #2ed573;
+            border-color: #fff;
+        }
+        .spawn-btn.active-toggle.off {
+            background: #ea2027;
+        }
+        .spawn-btn.active-tool {
+            background: #a020f0;
+            border-color: #fff;
+            font-weight: bold;
+        }
+        
+        /* HUD Instructions */
+        #hud {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            color: rgba(255, 255, 255, 0.7);
+            pointer-events: none;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 14px;
+            line-height: 1.5;
+            z-index: 5;
+        }
+        #hud b {
+            color: #4a90e2;
+        }
+        #color-swatch {
+            width: 14px;
+            height: 14px;
+            display: inline-block;
+            vertical-align: middle;
+            border: 1px solid #aaa;
+            border-radius: 2px;
+            background-color: #A020F0;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <b>[WASD]</b> Move Player (Your Square)<br>
+        <b>[Tap Q]</b> Toggle Toolbox Menu<br>
+        <b>[Z]</b> Undo Your Last Spawn / Paint Stroke<br>
+        <b>[Left Click]</b> Hold &amp; Interact / Spray Paint<br>
+        <b>[Right Click]</b> Rotate Hovered Object<br>
+        <b>[C]</b> Clear Paint | <b>[R]</b> Clear Objects
+    </div>
+
+    <div id="connection-panel">
+        <strong>Lobby Connection</strong>
+        <input type="color" id="colorPicker" value="#00a8ff">
+        <button id="hostBtn">Host Lobby</button>
+        
+        <div id="room-id-container">
+            <span style="color:#aaa; font-size:11px;">YOUR ROOM ID:</span>
+            <span id="room-id-text">None</span>
+            <button id="copyBtn">Copy Room ID</button>
+        </div>
+
+        <input type="text" id="roomIdInput" placeholder="Paste Host ID Here">
+        <button id="joinBtn">Join Lobby</button>
+        <p id="status">Status: Offline Sandbox mode</p>
+    </div>
+
+    <div id="spawn-menu">
+        <div id="menu-header">✥ SANDBOX TOOLBOX (DRAG ME)</div>
+        <div class="menu-body">
+            
+            <div class="tool-tabs">
+                <button class="tab-btn active" onclick="openTab(event, 'props')">Props</button>
+                <button class="tab-btn" onclick="openTab(event, 'tools')">Tools</button>
+            </div>
+
+            <div id="props" class="tab-content active">
+                <div class="grid-container">
+                    <button class="spawn-btn" onclick="spawnObject('crate')">Wood Crate</button>
+                    <button class="spawn-btn" onclick="spawnObject('small_crate')">Small Crate</button>
+                    <button class="spawn-btn" onclick="spawnObject('ball')">Bouncy Ball</button>
+                    <button class="spawn-btn" onclick="spawnObject('panel')">Large Wall</button>
+                    <button class="spawn-btn" onclick="spawnObject('beam')">Steel Beam</button>
+                    <button class="spawn-btn" onclick="spawnObject('pillar')">Tall Pillar</button>
+                    <button class="spawn-btn" onclick="spawnObject('wheel')">Heavy Wheel</button>
+                    <button class="spawn-btn" onclick="spawnObject('platform')">Platform</button>
+                    <button class="spawn-btn" onclick="spawnObject('sprout')">Small Sprout</button>
+                    <button class="spawn-btn" onclick="spawnObject('tree')">Simple Tree</button>
+                    <button class="spawn-btn" onclick="spawnObject('rock')">Jagged Rock</button>
+                    <button class="spawn-btn" onclick="spawnObject('fence')">Metal Fence</button>
+                    <button class="spawn-btn" onclick="spawnObject('barrel')">Toxic Barrel</button>
+                    <button class="spawn-btn" onclick="spawnObject('pyramid')">Pyramid</button>
+                    <button class="spawn-btn" onclick="spawnObject('lamp')">Floor Lamp</button>
+                    <button class="spawn-btn" onclick="spawnObject('sofa')">Red Sofa</button>
+                </div>
+            </div>
+
+            <div id="tools" class="tab-content">
+                <div class="grid-container">
+                    <button id="flingBtn" class="spawn-btn active-toggle" onclick="toggleFlingMode()">Fling Mode: ON</button>
+                    <button id="paintBtn" class="spawn-btn" onclick="togglePaintTool()">Spray Paint <span id="color-swatch"></span></button>
+                </div>
+            </div>
+            
+        </div>
+    </div>
+
+    <canvas id="sandboxCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('sandboxCanvas');
+        const ctx = canvas.getContext('2d');
+        const spawnMenu = document.getElementById('spawn-menu');
+        const menuHeader = document.getElementById('menu-header');
+        const statusText = document.getElementById('status');
+        const colorPicker = document.getElementById('colorPicker');
+        const roomIdContainer = document.getElementById('room-id-container');
+        const roomIdText = document.getElementById('room-id-text');
+        const copyBtn = document.getElementById('copyBtn');
+        const paintBtn = document.getElementById('paintBtn');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- P2P Networking State Variables ---
+        let peer = null;
+        let isHost = false;
+        let connections = []; 
+        let hostId = null;
+        let myId = "local";
+
+        // --- Game Framework Variables ---
+        const keys = {};
+        const mouse = { x: 0, y: 0, worldX: 0, worldY: 0, isDown: false };
+        let currentTool = 'physics'; 
+        let flingModeEnabled = true; 
+        const sprayColor = '#A020F0'; 
+        const sprayRadius = 10;
+        
+        let spawnedObjects = [];
+        let sprayStrokes = []; 
+        let currentStroke = []; 
+        let grabbedObject = null;
+        
+        let localActionHistory = []; 
+
+        let lastMouseWorldX = 0;
+        let lastMouseWorldY = 0;
+        const friction = 0.985; 
+
+        const camera = { x: 0, y: 0 };
+
+        // Player Avatar
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            size: 40,
+            speed: 6,
+            color: '#00a8ff'
+        };
+
+        let remotePlayers = {}; 
+
+        // --- Tab Selection Setup ---
+        function openTab(evt, tabName) {
+            let i, tabcontent, tablinks;
+            tabcontent = document.getElementsByClassName("tab-content");
+            for (i = 0; i < tabcontent.length; i++) {
+                tabcontent[i].classList.remove("active");
+            }
+            tablinks = document.getElementsByClassName("tab-btn");
+            for (i = 0; i < tablinks.length; i++) {
+                tablinks[i].classList.remove("active");
+            }
+            document.getElementById(tabName).classList.add("active");
+            evt.currentTarget.classList.add("active");
+        }
+
+        // --- Fling Mode Toggle Control ---
+        function toggleFlingMode() {
+            flingModeEnabled = !flingModeEnabled;
+            const btn = document.getElementById('flingBtn');
+            if(flingModeEnabled) {
+                btn.innerText = "Fling Mode: ON";
+                btn.classList.remove('off');
+            } else {
+                btn.innerText = "Fling Mode: OFF";
+                btn.classList.add('off');
+            }
+            selectTool('physics');
+        }
+
+        // --- Paint Tool Toggle Configuration ---
+        function togglePaintTool() {
+            if (currentTool === 'paint') {
+                selectTool('physics');
+            } else {
+                selectTool('paint');
+            }
+        }
+
+        function selectTool(toolName) {
+            currentTool = toolName;
+            if (currentTool === 'paint') {
+                paintBtn.classList.add('active-tool');
+            } else {
+                paintBtn.classList.remove('active-tool');
+            }
+        }
+
+        // --- Menu Drag Logic ---
+        let isDraggingMenu = false;
+        let menuOffsetX = 0;
+        let menuOffsetY = 0;
+
+        menuHeader.addEventListener('mousedown', (e) => {
+            isDraggingMenu = true;
+            menuOffsetX = e.clientX - spawnMenu.offsetLeft;
+            menuOffsetY = e.clientY - spawnMenu.offsetTop;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (isDraggingMenu) {
+                spawnMenu.style.left = (e.clientX - menuOffsetX) + 'px';
+                spawnMenu.style.top = (e.clientY - menuOffsetY) + 'px';
+            }
+        });
+
+        window.addEventListener('mouseup', () => { isDraggingMenu = false; });
+
+        // --- Local Color Customization Listener ---
+        colorPicker.addEventListener('input', (e) => {
+            player.color = e.target.value;
+            syncNetworkState(); 
+        });
+
+        // --- NETWORKING LOBBY INFRASTRUCTURE ---
+        document.getElementById('hostBtn').addEventListener('click', () => {
+            peer = new Peer(); 
+            isHost = true;
+            statusText.innerText = "Generating Room ID...";
+
+            peer.on('open', (id) => {
+                myId = id;
+                statusText.innerText = "Hosting Lobby";
+                roomIdText.innerText = id;
+                roomIdContainer.style.display = "block";
+                player.x = Math.random() * 200 + 200;
+                player.y = Math.random() * 200 + 200;
+            });
+
+            peer.on('connection', (conn) => {
+                connections.push(conn);
+                statusText.innerText = `Connected Players: ${connections.length + 1}`;
+                setupHostConnection(conn);
+            });
+        });
+
+        // --- COPY TO CLIPBOARD BUTTON ---
+        copyBtn.addEventListener('click', () => {
+            const idToCopy = roomIdText.innerText;
+            navigator.clipboard.writeText(idToCopy).then(() => {
+                const originalText = copyBtn.innerText;
+                copyBtn.innerText = "Copied!";
+                setTimeout(() => {
+                    copyBtn.innerText = originalText;
+                }, 1500);
+            }).catch(err => {
+                alert("Failed to copy ID: " + err);
+            });
+        });
+
+        function setupHostConnection(conn) {
+            conn.on('open', () => {
+                conn.send({ 
+                    type: 'init', 
+                    id: conn.peer, 
+                    objects: spawnedObjects, 
+                    strokes: sprayStrokes 
+                });
+                syncNetworkState();
+            });
+
+            conn.on('data', (data) => {
+                if (data.type === 'clientUpdate') {
+                    remotePlayers[conn.peer] = data.playerState;
+                    if(data.objects) spawnedObjects = data.objects;
+                    if(data.strokes) sprayStrokes = data.strokes;
+                    
+                    broadcastToClients({
+                        type: 'masterSync',
+                        players: { [myId]: player, ...remotePlayers },
+                        objects: spawnedObjects,
+                        strokes: sprayStrokes
+                    });
+                }
+            });
+
+            conn.on('close', () => {
+                connections = connections.filter(c => c.peer !== conn.peer);
+                delete remotePlayers[conn.peer];
+                statusText.innerText = `Connected Players: ${connections.length + 1}`;
+                broadcastToClients({ type: 'masterSync', players: { [myId]: player, ...remotePlayers }, objects: spawnedObjects, strokes: sprayStrokes });
+            });
+        }
+
+        document.getElementById('joinBtn').addEventListener('click', () => {
+            hostId = document.getElementById('roomIdInput').value.trim();
+            if (!hostId) return alert("Please paste a Host ID first!");
+
+            peer = new Peer(); 
+            statusText.innerText = "Connecting to Host...";
+
+            peer.on('open', (id) => {
+                const conn = peer.connect(hostId);
+                setupClientConnection(conn);
+            });
+        });
+
+        function setupClientConnection(conn) {
+            conn.on('open', () => {
+                statusText.innerText = "Connected to Session!";
+                player.x = Math.random() * 300 + 100;
+                player.y = Math.random() * 200 + 100;
+            });
+
+            conn.on('data', (data) => {
+                if (data.type === 'init') {
+                    myId = data.id;
+                    if(data.objects) spawnedObjects = data.objects;
+                    if(data.strokes) sprayStrokes = data.strokes;
+                    syncNetworkState();
+                }
+                if (data.type === 'masterSync') {
+                    remotePlayers = data.players;
+                    delete remotePlayers[myId]; 
+                    spawnedObjects = data.objects;
+                    sprayStrokes = data.strokes;
+                }
+            });
+
+            conn.on('close', () => {
+                statusText.innerText = "Host dropped connection.";
+                remotePlayers = {};
+            });
+        }
+
+        function broadcastToClients(data) {
+            connections.forEach(conn => { if (conn.open) conn.send(data); });
+        }
+
+        function syncNetworkState() {
+            if (!peer) return;
+
+            if (isHost) {
+                broadcastToClients({
+                    type: 'masterSync',
+                    players: { [myId]: player, ...remotePlayers },
+                    objects: spawnedObjects,
+                    strokes: sprayStrokes
+                });
+            } else {
+                if (peer.connections[hostId]) {
+                    const activeConn = peer.connections[hostId][0];
+                    if (activeConn && activeConn.open) {
+                        activeConn.send({
+                            type: 'clientUpdate',
+                            playerState: player,
+                            objects: spawnedObjects,
+                            strokes: sprayStrokes
+                        });
+                    }
+                }
+            }
+        }
+
+        // --- KEYBOARD CONTROLLER & UNDO SYSTEM ---
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            
+            if (e.key.toLowerCase() === 'q') {
+                spawnMenu.style.display = (spawnMenu.style.display === 'flex') ? 'none' : 'flex';
+            }
+            
+            if (e.key.toLowerCase() === 'r') { spawnedObjects = []; syncNetworkState(); }
+            if (e.key.toLowerCase() === 'c') { sprayStrokes = []; syncNetworkState(); }
+
+            if (e.key.toLowerCase() === 'z') {
+                executeUndoAction();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+        function executeUndoAction() {
+            if (localActionHistory.length === 0) return;
+
+            let lastAction = localActionHistory.pop();
+
+            if (lastAction.type === 'spawn') {
+                spawnedObjects = spawnedObjects.filter(obj => obj.uid !== lastAction.uid);
+            } 
+            else if (lastAction.type === 'paint') {
+                sprayStrokes = sprayStrokes.filter(stroke => stroke.uid !== lastAction.uid);
+            }
+
+            syncNetworkState();
+        }
+
+        // --- GRAPHICS SCREEN & COORDINATE CALCULATORS ---
+        function updateMouseCoords(e) {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+            mouse.worldX = mouse.x + camera.x;
+            mouse.worldY = mouse.y + camera.y;
+        }
+
+        canvas.addEventListener('mousemove', (e) => {
+            updateMouseCoords(e);
+
+            if (currentTool === 'physics' && grabbedObject) {
+                grabbedObject.x = mouse.worldX;
+                grabbedObject.y = mouse.worldY;
+                syncNetworkState();
+            } else if (currentTool === 'paint' && mouse.isDown && currentStroke) {
+                currentStroke.push({x: mouse.worldX, y: mouse.worldY});
+                syncNetworkState();
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            updateMouseCoords(e);
+
+            if (e.button === 0) { // Left Click Action
+                mouse.isDown = true;
+                
+                if(e.target === canvas) {
+                    if (currentTool === 'physics') {
+                        for (let i = spawnedObjects.length - 1; i >= 0; i--) {
+                            let obj = spawnedObjects[i];
+                            if (isMouseOverWorldObj(obj)) {
+                                grabbedObject = obj;
+                                grabbedObject.vx = 0;
+                                grabbedObject.vy = 0;
+                                break;
+                            }
+                        }
+                    } else if (currentTool === 'paint') {
+                        let strokeUid = Math.random().toString(36).substr(2, 9);
+                        currentStroke = [];
+                        currentStroke.uid = strokeUid; 
+                        currentStroke.push({x: mouse.worldX, y: mouse.worldY});
+                        
+                        sprayStrokes.push(currentStroke);
+                        localActionHistory.push({ type: 'paint', uid: strokeUid });
+                        syncNetworkState();
+                    }
+                }
+            } else if (e.button === 2) { // Right Click Prop Rotation
+                for (let obj of spawnedObjects) {
+                    if (isMouseOverWorldObj(obj)) {
+                        obj.angle += Math.PI / 4;
+                        syncNetworkState();
+                        break;
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('mouseup', (e) => {
+            if (e.button === 0) {
+                if (currentTool === 'physics' && grabbedObject) {
+                    if (flingModeEnabled) {
+                        grabbedObject.vx = mouse.worldX - lastMouseWorldX;
+                        grabbedObject.vy = mouse.worldY - lastMouseWorldY;
+                    } else {
+                        grabbedObject.vx = 0;
+                        grabbedObject.vy = 0;
+                    }
+                    grabbedObject = null;
+                    syncNetworkState();
+                } else if (currentTool === 'paint') {
+                    if (currentStroke && currentStroke.length === 1) {
+                        currentStroke.push({x: mouse.worldX, y: mouse.worldY});
+                    }
+                    currentStroke = null;
+                    syncNetworkState();
+                }
+                mouse.isDown = false;
+            }
+        });
+
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        function isMouseOverWorldObj(obj) {
+            if (obj.type === 'ball' || obj.type === 'wheel') {
+                let dist = Math.hypot(mouse.worldX - obj.x, mouse.worldY - obj.y);
+                return dist < obj.width / 2;
+            } else {
+                return mouse.worldX >= obj.x - obj.width/2 &&
+                       mouse.worldX <= obj.x + obj.width/2 &&
+                       mouse.worldY >= obj.y - obj.height/2 &&
+                       mouse.worldY <= obj.y + obj.height/2;
+            }
+        }
+
+        // --- KIT PROP SPAWNING HANDLER ---
+        function spawnObject(type) {
+            if (currentTool !== 'physics') selectTool('physics');
+
+            let uniqueObjectUid = Math.random().toString(36).substr(2, 9);
+
+            let obj = {
+                uid: uniqueObjectUid,
+                x: player.x + player.size + 60,
+                y: player.y + player.size / 2,
+                vx: 0,
+                vy: 0,
+                angle: 0,
+                type: type,
+                width: 50, 
+                height: 50
+            };
+
+            switch(type) {
+                case 'crate': obj.width = 50; obj.height = 50; obj.color = '#cd853f'; break;
+                case 'small_crate': obj.width = 25; obj.height = 25; obj.color = '#bf7630'; break;
+                case 'ball': obj.width = 40; obj.height = 40; obj.color = '#ff4757'; break;
+                case 'beam': obj.width = 200; obj.height = 25; obj.color = '#70a1ff'; break;
+                case 'panel': obj.width = 150; obj.height = 100; obj.color = '#747d8c'; break;
+                case 'pillar': obj.width = 40; obj.height = 180; obj.color = '#ffa502'; break;
+                case 'wheel': obj.width = 70; obj.height = 70; obj.color = '#2f3542'; break;
+                case 'platform': obj.width = 160; obj.height = 20; obj.color = '#57606f'; break;
+                case 'sprout': obj.width = 20; obj.height = 40; obj.color = '#2ed573'; break;
+                case 'tree': obj.width = 60; obj.height = 120; obj.color = '#1e3718'; break;
+                case 'rock': obj.width = 80; obj.height = 80; obj.color = '#535c68'; break;
+                case 'fence': obj.width = 120; obj.height = 10; obj.color = '#7bed9f'; break;
+                case 'barrel': obj.width = 50; obj.height = 70; obj.color = '#badc58'; break;
+                case 'pyramid': obj.width = 30; obj.height = 30; obj.color = '#f9ca24'; break;
+                case 'lamp': obj.width = 30; obj.height = 130; obj.color = '#ffbe76'; break;
+                case 'sofa': obj.width = 110; obj.height = 50; obj.color = '#eb4d4b'; break;
+            }
+            
+            spawnedObjects.push(obj);
+            localActionHistory.push({ type: 'spawn', uid: uniqueObjectUid });
+            syncNetworkState();
+        }
+
+        // --- ENGINE REFRESH LOOP ---
+        function update() {
+            let moved = false;
+            
+            if (keys['w'] || keys['arrowup']) { player.y -= player.speed; moved = true; }
+            if (keys['s'] || keys['arrowdown']) { player.y += player.speed; moved = true; }
+            if (keys['a'] || keys['arrowleft']) { player.x -= player.speed; moved = true; }
+            if (keys['d'] || keys['arrowright']) { player.x += player.speed; moved = true; }
+
+            camera.x = player.x - canvas.width / 2 + player.size / 2;
+            camera.y = player.y - canvas.height / 2 + player.size / 2;
+
+            spawnedObjects.forEach(obj => {
+                if (obj === grabbedObject) return;
+
+                obj.x += obj.vx;
+                obj.y += obj.vy;
+
+                obj.vx *= friction;
+                obj.vy *= friction;
+
+                if(Math.abs(obj.vx) < 0.01) obj.vx = 0;
+                if(Math.abs(obj.vy) < 0.01) obj.vy = 0;
+            });
+
+            if (moved) {
+                syncNetworkState();
+            }
+
+            lastMouseWorldX = mouse.worldX;
+            lastMouseWorldY = mouse.worldY;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Dynamic background tracking coordinates grid layout
+            ctx.strokeStyle = '#252525';
+            ctx.lineWidth = 1;
+            const gridSize = 100;
+            let startX = -camera.x % gridSize;
+            let startY = -camera.y % gridSize;
+
+            for (let x = startX; x < canvas.width; x += gridSize) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+            }
+            for (let y = startY; y < canvas.height; y += gridSize) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+            }
+
+            // 1. Render World Space Spray Paint Paths
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.strokeStyle = sprayColor;
+            ctx.lineWidth = sprayRadius * 2;
+
+            sprayStrokes.forEach(stroke => {
+                if (!stroke || stroke.length < 1) return;
+                ctx.beginPath();
+                ctx.moveTo(stroke[0].x - camera.x, stroke[0].y - camera.y);
+                for (let i = 1; i < stroke.length; i++) {
+                    ctx.lineTo(stroke[i].x - camera.x, stroke[i].y - camera.y);
+                }
+                ctx.stroke();
+            });
+
+            // FIXED: Reset lineWidth to 1 so props don't inherit the massive spray paint borders!
+            ctx.lineWidth = 1;
+
+            // 2. Render World Props Objects
+            spawnedObjects.forEach(obj => {
+                ctx.save();
+                ctx.translate(obj.x - camera.x, obj.y - camera.y);
+                ctx.rotate(obj.angle);
+                ctx.fillStyle = obj.color;
+
+                if (obj.type === 'ball' || obj.type === 'wheel') {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, obj.width / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(obj.width/2, 0); ctx.stroke();
+                } else {
+                    ctx.fillRect(-obj.width / 2, -obj.height / 2, obj.width, obj.height);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+                    ctx.strokeRect(-obj.width / 2, -obj.height / 2, obj.width, obj.height);
+                }
+                ctx.restore();
+            });
+
+            // 3. Render Remote Multiperson Connected Players
+            for (let id in remotePlayers) {
+                let rp = remotePlayers[id];
+                if(!rp) continue;
+                ctx.fillStyle = rp.color || '#ff0000';
+                ctx.fillRect(rp.x - camera.x, rp.y - camera.y, player.size, player.size);
+            }
+
+            // 4. Render Local User Blue Square Controlled Player Avatar
+            ctx.fillStyle = player.color;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = player.color;
+            ctx.fillRect(player.x - camera.x, player.y - camera.y, player.size, player.size);
+            ctx.shadowBlur = 0; 
+
+            // 5. Render Cursor Spray Tool Hover Profile
+            if(currentTool === 'paint' && !isDraggingMenu && !mouse.isDown){
+                ctx.fillStyle = sprayColor + "55";
+                ctx.beginPath();
+                ctx.arc(mouse.x, mouse.y, sprayRadius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = "#ffffff";
+                ctx.stroke();
+            }
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
