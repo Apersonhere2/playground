@@ -291,6 +291,7 @@
         let peer = null;
         let isHost = false;
         let connections = []; 
+        let clientConnectionToHost = null; // Stored reference for client data dispatch
         let hostId = null;
         let myId = "local";
 
@@ -317,8 +318,8 @@
 
         // Player Avatar
         const player = {
-            x: canvas.width / 2,
-            y: canvas.height / 2,
+            x: 0, // Starts at world center origin 0
+            y: 0,
             size: 40,
             speed: 6,
             color: '#00a8ff'
@@ -401,17 +402,19 @@
 
         // --- NETWORKING LOBBY INFRASTRUCTURE ---
         document.getElementById('hostBtn').addEventListener('click', () => {
+            if(peer) peer.destroy();
+            
             peer = new Peer(); 
             isHost = true;
             statusText.innerText = "Generating Room ID...";
 
             peer.on('open', (id) => {
                 myId = id;
-                statusText.innerText = "Hosting Lobby";
+                statusText.innerText = "Hosting Lobby (1 player)";
                 roomIdText.innerText = id;
                 roomIdContainer.style.display = "block";
-                player.x = Math.random() * 200 + 200;
-                player.y = Math.random() * 200 + 200;
+                player.x = 0;
+                player.y = 0;
             });
 
             peer.on('connection', (conn) => {
@@ -437,12 +440,14 @@
 
         function setupHostConnection(conn) {
             conn.on('open', () => {
+                // Instantly bundle maps, shapes, strokes and dispatch down to new client entry
                 conn.send({ 
                     type: 'init', 
                     id: conn.peer, 
                     objects: spawnedObjects, 
                     strokes: sprayStrokes 
                 });
+                // Force an immediate global update tick
                 syncNetworkState();
             });
 
@@ -452,6 +457,7 @@
                     if(data.objects) spawnedObjects = data.objects;
                     if(data.strokes) sprayStrokes = data.strokes;
                     
+                    // Host forwards updated room parameters back to everyone
                     broadcastToClients({
                         type: 'masterSync',
                         players: { [myId]: player, ...remotePlayers },
@@ -465,7 +471,7 @@
                 connections = connections.filter(c => c.peer !== conn.peer);
                 delete remotePlayers[conn.peer];
                 statusText.innerText = `Connected Players: ${connections.length + 1}`;
-                broadcastToClients({ type: 'masterSync', players: { [myId]: player, ...remotePlayers }, objects: spawnedObjects, strokes: sprayStrokes });
+                syncNetworkState();
             });
         }
 
@@ -473,11 +479,16 @@
             hostId = document.getElementById('roomIdInput').value.trim();
             if (!hostId) return alert("Please paste a Host ID first!");
 
+            if(peer) peer.destroy();
+
             peer = new Peer(); 
-            statusText.innerText = "Connecting to Host...";
+            isHost = false;
+            statusText.innerText = "Connecting to Host Network...";
 
             peer.on('open', (id) => {
+                myId = id;
                 const conn = peer.connect(hostId);
+                clientConnectionToHost = conn; // Maintain persistent uplink pipeline
                 setupClientConnection(conn);
             });
         });
@@ -485,28 +496,31 @@
         function setupClientConnection(conn) {
             conn.on('open', () => {
                 statusText.innerText = "Connected to Session!";
-                player.x = Math.random() * 300 + 100;
-                player.y = Math.random() * 200 + 100;
+                // Start near center origin so both players load in the exact same view space
+                player.x = Math.random() * 100 - 50;
+                player.y = Math.random() * 100 - 50;
+                syncNetworkState();
             });
 
             conn.on('data', (data) => {
                 if (data.type === 'init') {
-                    myId = data.id;
+                    statusText.innerText = "Connected to Session!";
                     if(data.objects) spawnedObjects = data.objects;
                     if(data.strokes) sprayStrokes = data.strokes;
                     syncNetworkState();
                 }
                 if (data.type === 'masterSync') {
                     remotePlayers = data.players;
-                    delete remotePlayers[myId]; 
-                    spawnedObjects = data.objects;
-                    sprayStrokes = data.strokes;
+                    delete remotePlayers[myId]; // Strip out self reference to prevent double draw loops
+                    if(data.objects) spawnedObjects = data.objects;
+                    if(data.strokes) sprayStrokes = data.strokes;
                 }
             });
 
             conn.on('close', () => {
                 statusText.innerText = "Host dropped connection.";
                 remotePlayers = {};
+                clientConnectionToHost = null;
             });
         }
 
@@ -525,16 +539,13 @@
                     strokes: sprayStrokes
                 });
             } else {
-                if (peer.connections[hostId]) {
-                    const activeConn = peer.connections[hostId][0];
-                    if (activeConn && activeConn.open) {
-                        activeConn.send({
-                            type: 'clientUpdate',
-                            playerState: player,
-                            objects: spawnedObjects,
-                            strokes: sprayStrokes
-                        });
-                    }
+                if (clientConnectionToHost && clientConnectionToHost.open) {
+                    clientConnectionToHost.send({
+                        type: 'clientUpdate',
+                        playerState: player,
+                        objects: spawnedObjects,
+                        strokes: sprayStrokes
+                    });
                 }
             }
         }
@@ -777,7 +788,7 @@
                 ctx.stroke();
             });
 
-            // FIXED: Reset lineWidth to 1 so props don't inherit the massive spray paint borders!
+            // Reset lineWidth so props don't inherit the massive spray paint borders!
             ctx.lineWidth = 1;
 
             // 2. Render World Props Objects
