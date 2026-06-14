@@ -291,7 +291,7 @@
         let peer = null;
         let isHost = false;
         let connections = []; 
-        let clientConnectionToHost = null; // Stored reference for client data dispatch
+        let clientConnectionToHost = null; 
         let hostId = null;
         let myId = "local";
 
@@ -318,7 +318,7 @@
 
         // Player Avatar
         const player = {
-            x: 0, // Starts at world center origin 0
+            x: 0, 
             y: 0,
             size: 40,
             speed: 6,
@@ -397,7 +397,7 @@
         // --- Local Color Customization Listener ---
         colorPicker.addEventListener('input', (e) => {
             player.color = e.target.value;
-            syncNetworkState(); 
+            sendAction({ type: 'playerMove', playerState: player });
         });
 
         // --- NETWORKING LOBBY INFRASTRUCTURE ---
@@ -440,38 +440,35 @@
 
         function setupHostConnection(conn) {
             conn.on('open', () => {
-                // Instantly bundle maps, shapes, strokes and dispatch down to new client entry
+                // Initialize the connecting client with current full state
                 conn.send({ 
                     type: 'init', 
                     id: conn.peer, 
                     objects: spawnedObjects, 
-                    strokes: sprayStrokes 
+                    strokes: sprayStrokes,
+                    players: { [myId]: player, ...remotePlayers }
                 });
-                // Force an immediate global update tick
-                syncNetworkState();
             });
 
             conn.on('data', (data) => {
-                if (data.type === 'clientUpdate') {
-                    remotePlayers[conn.peer] = data.playerState;
-                    if(data.objects) spawnedObjects = data.objects;
-                    if(data.strokes) sprayStrokes = data.strokes;
-                    
-                    // Host forwards updated room parameters back to everyone
-                    broadcastToClients({
-                        type: 'masterSync',
-                        players: { [myId]: player, ...remotePlayers },
-                        objects: spawnedObjects,
-                        strokes: sprayStrokes
-                    });
-                }
+                // Host processes client action, applies it locally, and propagates it to others
+                handleNetworkAction(conn.peer, data);
+                
+                // Forward action to all other connected clients
+                connections.forEach(c => {
+                    if (c.open && c.peer !== conn.peer) {
+                        c.send(data);
+                    }
+                });
             });
 
             conn.on('close', () => {
                 connections = connections.filter(c => c.peer !== conn.peer);
                 delete remotePlayers[conn.peer];
                 statusText.innerText = `Connected Players: ${connections.length + 1}`;
-                syncNetworkState();
+                
+                // Notify clients a player left
+                broadcastToClients({ type: 'playerLeave', id: conn.peer });
             });
         }
 
@@ -488,7 +485,7 @@
             peer.on('open', (id) => {
                 myId = id;
                 const conn = peer.connect(hostId);
-                clientConnectionToHost = conn; // Maintain persistent uplink pipeline
+                clientConnectionToHost = conn;
                 setupClientConnection(conn);
             });
         });
@@ -496,24 +493,21 @@
         function setupClientConnection(conn) {
             conn.on('open', () => {
                 statusText.innerText = "Connected to Session!";
-                // Start near center origin so both players load in the exact same view space
                 player.x = Math.random() * 100 - 50;
                 player.y = Math.random() * 100 - 50;
-                syncNetworkState();
+                sendAction({ type: 'playerMove', playerState: player });
             });
 
             conn.on('data', (data) => {
                 if (data.type === 'init') {
-                    statusText.innerText = "Connected to Session!";
                     if(data.objects) spawnedObjects = data.objects;
                     if(data.strokes) sprayStrokes = data.strokes;
-                    syncNetworkState();
-                }
-                if (data.type === 'masterSync') {
-                    remotePlayers = data.players;
-                    delete remotePlayers[myId]; // Strip out self reference to prevent double draw loops
-                    if(data.objects) spawnedObjects = data.objects;
-                    if(data.strokes) sprayStrokes = data.strokes;
+                    if(data.players) {
+                        remotePlayers = data.players;
+                        delete remotePlayers[myId];
+                    }
+                } else {
+                    handleNetworkAction(data.from || hostId, data);
                 }
             });
 
@@ -528,25 +522,64 @@
             connections.forEach(conn => { if (conn.open) conn.send(data); });
         }
 
-        function syncNetworkState() {
+        // Central dispatch method for structural peer actions
+        function sendAction(actionData) {
+            actionData.from = myId; // Stamp sender identity
             if (!peer) return;
 
             if (isHost) {
-                broadcastToClients({
-                    type: 'masterSync',
-                    players: { [myId]: player, ...remotePlayers },
-                    objects: spawnedObjects,
-                    strokes: sprayStrokes
-                });
+                broadcastToClients(actionData);
             } else {
                 if (clientConnectionToHost && clientConnectionToHost.open) {
-                    clientConnectionToHost.send({
-                        type: 'clientUpdate',
-                        playerState: player,
-                        objects: spawnedObjects,
-                        strokes: sprayStrokes
-                    });
+                    clientConnectionToHost.send(actionData);
                 }
+            }
+        }
+
+        // Processing incoming state patches and actions uniformly
+        function handleNetworkAction(senderId, data) {
+            switch(data.type) {
+                case 'playerMove':
+                    remotePlayers[senderId] = data.playerState;
+                    break;
+                case 'playerLeave':
+                    delete remotePlayers[data.id];
+                    break;
+                case 'spawnObj':
+                    spawnedObjects.push(data.object);
+                    break;
+                case 'updateObj':
+                    let obj = spawnedObjects.find(o => o.uid === data.uid);
+                    if (obj) {
+                        obj.x = data.x;
+                        obj.y = data.y;
+                        obj.vx = data.vx;
+                        obj.vy = data.vy;
+                        obj.angle = data.angle;
+                    }
+                    break;
+                case 'undoAction':
+                    if (data.actionType === 'spawn') {
+                        spawnedObjects = spawnedObjects.filter(obj => obj.uid !== data.uid);
+                    } else if (data.actionType === 'paint') {
+                        sprayStrokes = sprayStrokes.filter(stroke => stroke.uid !== data.uid);
+                    }
+                    break;
+                case 'clearObjects':
+                    spawnedObjects = [];
+                    break;
+                case 'clearPaint':
+                    sprayStrokes = [];
+                    break;
+                case 'startPaint':
+                    sprayStrokes.push(data.stroke);
+                    break;
+                case 'addPaintPoint':
+                    let stroke = sprayStrokes.find(s => s.uid === data.uid);
+                    if (stroke) {
+                        stroke.push(data.point);
+                    }
+                    break;
             }
         }
 
@@ -558,8 +591,14 @@
                 spawnMenu.style.display = (spawnMenu.style.display === 'flex') ? 'none' : 'flex';
             }
             
-            if (e.key.toLowerCase() === 'r') { spawnedObjects = []; syncNetworkState(); }
-            if (e.key.toLowerCase() === 'c') { sprayStrokes = []; syncNetworkState(); }
+            if (e.key.toLowerCase() === 'r') { 
+                spawnedObjects = []; 
+                sendAction({ type: 'clearObjects' });
+            }
+            if (e.key.toLowerCase() === 'c') { 
+                sprayStrokes = []; 
+                sendAction({ type: 'clearPaint' });
+            }
 
             if (e.key.toLowerCase() === 'z') {
                 executeUndoAction();
@@ -575,12 +614,12 @@
 
             if (lastAction.type === 'spawn') {
                 spawnedObjects = spawnedObjects.filter(obj => obj.uid !== lastAction.uid);
+                sendAction({ type: 'undoAction', actionType: 'spawn', uid: lastAction.uid });
             } 
             else if (lastAction.type === 'paint') {
                 sprayStrokes = sprayStrokes.filter(stroke => stroke.uid !== lastAction.uid);
+                sendAction({ type: 'undoAction', actionType: 'paint', uid: lastAction.uid });
             }
-
-            syncNetworkState();
         }
 
         // --- GRAPHICS SCREEN & COORDINATE CALCULATORS ---
@@ -597,10 +636,19 @@
             if (currentTool === 'physics' && grabbedObject) {
                 grabbedObject.x = mouse.worldX;
                 grabbedObject.y = mouse.worldY;
-                syncNetworkState();
+                sendAction({
+                    type: 'updateObj',
+                    uid: grabbedObject.uid,
+                    x: grabbedObject.x,
+                    y: grabbedObject.y,
+                    vx: 0,
+                    vy: 0,
+                    angle: grabbedObject.angle
+                });
             } else if (currentTool === 'paint' && mouse.isDown && currentStroke) {
-                currentStroke.push({x: mouse.worldX, y: mouse.worldY});
-                syncNetworkState();
+                let pt = {x: mouse.worldX, y: mouse.worldY};
+                currentStroke.push(pt);
+                sendAction({ type: 'addPaintPoint', uid: currentStroke.uid, point: pt });
             }
         });
 
@@ -625,18 +673,28 @@
                         let strokeUid = Math.random().toString(36).substr(2, 9);
                         currentStroke = [];
                         currentStroke.uid = strokeUid; 
-                        currentStroke.push({x: mouse.worldX, y: mouse.worldY});
+                        let pt = {x: mouse.worldX, y: mouse.worldY};
+                        currentStroke.push(pt);
                         
                         sprayStrokes.push(currentStroke);
                         localActionHistory.push({ type: 'paint', uid: strokeUid });
-                        syncNetworkState();
+                        
+                        sendAction({ type: 'startPaint', stroke: currentStroke });
                     }
                 }
             } else if (e.button === 2) { // Right Click Prop Rotation
                 for (let obj of spawnedObjects) {
                     if (isMouseOverWorldObj(obj)) {
                         obj.angle += Math.PI / 4;
-                        syncNetworkState();
+                        sendAction({
+                            type: 'updateObj',
+                            uid: obj.uid,
+                            x: obj.x,
+                            y: obj.y,
+                            vx: obj.vx,
+                            vy: obj.vy,
+                            angle: obj.angle
+                        });
                         break;
                     }
                 }
@@ -653,14 +711,23 @@
                         grabbedObject.vx = 0;
                         grabbedObject.vy = 0;
                     }
+                    sendAction({
+                        type: 'updateObj',
+                        uid: grabbedObject.uid,
+                        x: grabbedObject.x,
+                        y: grabbedObject.y,
+                        vx: grabbedObject.vx,
+                        vy: grabbedObject.vy,
+                        angle: grabbedObject.angle
+                    });
                     grabbedObject = null;
-                    syncNetworkState();
                 } else if (currentTool === 'paint') {
                     if (currentStroke && currentStroke.length === 1) {
-                        currentStroke.push({x: mouse.worldX, y: mouse.worldY});
+                        let pt = {x: mouse.worldX, y: mouse.worldY};
+                        currentStroke.push(pt);
+                        sendAction({ type: 'addPaintPoint', uid: currentStroke.uid, point: pt });
                     }
                     currentStroke = null;
-                    syncNetworkState();
                 }
                 mouse.isDown = false;
             }
@@ -719,7 +786,8 @@
             
             spawnedObjects.push(obj);
             localActionHistory.push({ type: 'spawn', uid: uniqueObjectUid });
-            syncNetworkState();
+            
+            sendAction({ type: 'spawnObj', object: obj });
         }
 
         // --- ENGINE REFRESH LOOP ---
@@ -737,6 +805,7 @@
             spawnedObjects.forEach(obj => {
                 if (obj === grabbedObject) return;
 
+                // Move items naturally based on lingering inertia velocities locally
                 obj.x += obj.vx;
                 obj.y += obj.vy;
 
@@ -748,7 +817,7 @@
             });
 
             if (moved) {
-                syncNetworkState();
+                sendAction({ type: 'playerMove', playerState: player });
             }
 
             lastMouseWorldX = mouse.worldX;
@@ -788,7 +857,6 @@
                 ctx.stroke();
             });
 
-            // Reset lineWidth so props don't inherit the massive spray paint borders!
             ctx.lineWidth = 1;
 
             // 2. Render World Props Objects
